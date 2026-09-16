@@ -47,33 +47,45 @@ def scale_image(img, scale_factor):
     return img.resize((new_width, new_height), Image.Resampling.LANCZOS)
 
 
-def tile_images(images, canvas_width, canvas_height, tile_width, tile_height):
-    """Tile unrotated images across the canvas in brick pattern, cycling through the image list."""
-    from itertools import cycle
-    
+def tile_images(images, canvas_width, canvas_height, tile_width, tile_height, brick=False):
+    """Tile images across the canvas, cycling through the image list.
+
+    Adjacent tiles are mirrored (alternating horizontal/vertical flip based on
+    row/column parity) so their shared edge is always the same pixels seen from
+    both sides. This guarantees seamless joins even when the source tile's own
+    edges don't match (most real-world, non-seamless-authored art). Brick mode
+    (half-tile row offset) breaks this guarantee, since a tile's top edge then
+    straddles two tiles from the row above, so it's opt-in and may still show
+    seams for non-seamless source tiles.
+    """
     canvas = Image.new('RGBA', (canvas_width, canvas_height), (0, 0, 0, 0))
-    
+
     img_iter = cycle(images)
-    
+
     # Calculate how many tiles we need (with some extra for safety)
     tiles_x = math.ceil(canvas_width / tile_width) + 1
     tiles_y = math.ceil(canvas_height / tile_height) + 1
-    
+
     for row in range(tiles_y):
         y = row * tile_height
-        
+
         # Odd rows get offset by half tile width for brick pattern
-        is_odd_row = (row % 2 == 1)
-        offset_x = (tile_width // 2) if is_odd_row else 0
+        offset_x = (tile_width // 2) if (brick and row % 2 == 1) else 0
+        flip_v = (row % 2 == 1)
 
         for col in range(tiles_x):
             x = col * tile_width + offset_x
-            
+
             # Skip if completely outside canvas
             if x >= canvas_width or y >= canvas_height:
                 continue
-                
+
             img = next(img_iter)
+            flip_h = (col % 2 == 1)
+            if flip_h:
+                img = ImageOps.mirror(img)
+            if flip_v:
+                img = ImageOps.flip(img)
             canvas.paste(img, (x, y), img)
 
         next(img_iter)
@@ -102,6 +114,7 @@ def main():
     parser.add_argument("--height", type=int, required=True, help="Output height in pixels.")
     parser.add_argument("--scale", type=float, default=1.0, help="Scaling factor to apply to images before tiling them.")
     parser.add_argument("--angle", type=float, default=45, help="Rotation angle in degrees.")
+    parser.add_argument("--brick", action="store_true", help="Offset alternate rows by half a tile width (may show seams on non-seamless tiles).")
     parser.add_argument("--output", default="tiled_output.png", help="Output filename.")
     
     args = parser.parse_args()
@@ -137,7 +150,7 @@ def main():
     
     # Tile the unrotated images in brick pattern
     print("Tiling images...")
-    tiled_canvas = tile_images(scaled_images, canvas_width, canvas_height, tile_width, tile_height)
+    tiled_canvas = tile_images(scaled_images, canvas_width, canvas_height, tile_width, tile_height, brick=args.brick)
     
     # Now rotate the entire canvas
     print(f"Rotating entire canvas by {args.angle} degrees...")
